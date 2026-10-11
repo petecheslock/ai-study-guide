@@ -31,14 +31,14 @@
         <textarea id="guide-text" placeholder="Type or paste the full study guide here…" spellcheck="false"></textarea>
       </div>
       <div class="pane">
-        <span class="pane-title">📷 Or drop a photo of it</span>
+        <span class="pane-title">📷 Or drop photos of it</span>
         <div id="dropzone" class="dropzone">
           <div id="drop-prompt" class="drop-prompt">
             <div class="drop-icon">⤓</div>
-            <p>Drop an image here<br /><span class="muted">or tap to choose a file</span></p>
+            <p>Drop one or more images here<br /><span class="muted">or tap to choose files</span></p>
           </div>
-          <img id="preview" class="hidden" alt="study guide preview" />
-          <input type="file" id="file-input" accept="image/*" hidden />
+          <div id="preview-list" class="preview-list hidden"></div>
+          <input type="file" id="file-input" accept="image/*" multiple hidden />
         </div>
       </div>
     </div>

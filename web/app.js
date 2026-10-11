@@ -117,7 +117,7 @@ async function apiStream(path, body, onProgress) {
 const dropzone = $('#dropzone');
 const fileInput = $('#file-input');
 const cardCountInput = $('#card-count');
-let imageBase64 = null;
+let images = []; // [{ dataUrl: "data:image/...;base64,..." }]
 
 const CARD_COUNT_KEY = 'flashcard-studio.cardCount';
 
@@ -144,29 +144,58 @@ dropzone.addEventListener('click', () => fileInput.click());
   dropzone.classList.remove('dragover');
 }));
 dropzone.addEventListener('drop', e => {
-  const file = e.dataTransfer.files?.[0];
-  if (file && file.type.startsWith('image/')) loadFile(file);
+  addFiles(e.dataTransfer.files);
 });
 fileInput.addEventListener('change', () => {
-  if (fileInput.files?.[0]) loadFile(fileInput.files[0]);
+  addFiles(fileInput.files);
+  fileInput.value = '';
 });
 
-function loadFile(file) {
-  const reader = new FileReader();
-  reader.onload = () => {
-    imageBase64 = reader.result; // data:image/...;base64,...
-    const preview = $('#preview');
-    preview.src = imageBase64;
-    preview.classList.remove('hidden');
-    $('#drop-prompt').classList.add('hidden');
-  };
-  reader.readAsDataURL(file);
+function addFiles(fileList) {
+  const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+  let pending = files.length;
+  if (!pending) return;
+  for (const file of files) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      images.push({ dataUrl: reader.result }); // data:image/...;base64,...
+      if (--pending === 0) renderPreviews();
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+function renderPreviews() {
+  const list = $('#preview-list');
+  list.innerHTML = '';
+  images.forEach((img, i) => {
+    const item = document.createElement('div');
+    item.className = 'preview-item';
+    const el = document.createElement('img');
+    el.src = img.dataUrl;
+    el.alt = `study guide photo ${i + 1} preview`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'preview-remove';
+    remove.title = 'Remove this photo';
+    remove.setAttribute('aria-label', `Remove photo ${i + 1}`);
+    remove.textContent = '✕';
+    remove.addEventListener('click', (e) => {
+      e.stopPropagation();
+      images.splice(i, 1);
+      renderPreviews();
+    });
+    item.append(el, remove);
+    list.appendChild(item);
+  });
+  list.classList.toggle('hidden', !images.length);
+  $('#drop-prompt').classList.toggle('hidden', images.length > 0);
 }
 
 $('#btn-start').addEventListener('click', async () => {
   $('#upload-error').classList.add('hidden');
   const text = $('#guide-text').value.trim();
-  if (!text && !imageBase64) {
+  if (!text && !images.length) {
     showError('#upload-error', "We can't see any study material — paste the study guide text or drop a photo of it.");
     return;
   }
@@ -183,14 +212,18 @@ $('#btn-start').addEventListener('click', async () => {
 
   try {
     let guide = text;
-    if (!guide && imageBase64) {
-      setLoadingSub('Transcribing your photo with the vision model — this can take a while…');
-      const t = await api('/api/transcribe', { image: imageBase64 });
-      guide = t.text;
-      if (!guide || !looksLikeStudyMaterial(guide)) {
-        throw new Error("We couldn't see any study material in that photo — try a clearer, well-lit picture of the full page.");
+    if (!guide && images.length) {
+      const parts = [];
+      for (let i = 0; i < images.length; i++) {
+        setLoadingSub(`Transcribing photo ${i + 1} of ${images.length} with the vision model — this can take a while…`);
+        const t = await api('/api/transcribe', { image: images[i].dataUrl });
+        parts.push(String(t.text || '').trim());
       }
-      setLoadingSub(`Read ${guide.length} characters from your photo.`);
+      guide = parts.filter(Boolean).join('\n\n');
+      if (!guide || !looksLikeStudyMaterial(guide)) {
+        throw new Error("We couldn't see any study material in those photos — try clearer, well-lit pictures of the full pages.");
+      }
+      setLoadingSub(`Read ${guide.length} characters from your ${images.length} photo${images.length === 1 ? '' : 's'}.`);
     } else {
       setLoadingSub(`Read ${guide.length} characters of guide text.`);
     }
@@ -404,10 +437,9 @@ function backToUpload() {
   state.guideText = '';
   state.cards = [];
   state.round = 1;
-  imageBase64 = null;
+  images = [];
   $('#guide-text').value = '';
-  $('#preview').classList.add('hidden');
-  $('#drop-prompt').classList.remove('hidden');
+  renderPreviews();
   $('#deck-topic').classList.add('hidden');
   refreshSavedDecks();
   show('#screen-upload');
