@@ -23,7 +23,7 @@
   <!-- ============ UPLOAD SCREEN ============ -->
   <section id="screen-upload" class="screen active">
     <h1 class="hero">Turn any study guide<br />into <span class="sparkle">flashcards</span>.</h1>
-    <p class="sub">Paste the text or drop a photo. Your home AI will read it, double-check the answers, and build a deck.</p>
+    <p class="sub">Paste the text, drop a photo, or add a PDF. Your home AI will read it, double-check the answers, and build a deck.</p>
 
     <div class="upload-grid">
       <div class="pane">
@@ -31,14 +31,15 @@
         <textarea id="guide-text" placeholder="Type or paste the full study guide here…" spellcheck="false"></textarea>
       </div>
       <div class="pane">
-        <span class="pane-title">📷 Or drop photos of it</span>
+        <span class="pane-title">📷 Or drop photos / PDFs of it</span>
         <div id="dropzone" class="dropzone">
           <div id="drop-prompt" class="drop-prompt">
             <div class="drop-icon">⤓</div>
-            <p>Drop one or more images here<br /><span class="muted">or tap to choose files</span></p>
+            <p>Drop images or PDFs here<br /><span class="muted">or tap to choose files</span></p>
           </div>
           <div id="preview-list" class="preview-list hidden"></div>
-          <input type="file" id="file-input" accept="image/*" multiple hidden />
+          <div id="pdf-list" class="pdf-list hidden"></div>
+          <input type="file" id="file-input" accept="image/*,.pdf,application/pdf" multiple hidden />
         </div>
       </div>
     </div>
@@ -151,6 +152,23 @@
     <div class="modal-actions">
       <button id="btn-confirm-cancel" class="btn btn-ghost">Cancel</button>
       <button id="btn-confirm-ok" class="btn btn-danger">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ DECK CHOICE MODAL (saved deck: study / regenerate / reword) ============ -->
+<div id="deck-choice-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deck-choice-title">
+  <div class="modal-card">
+    <div class="modal-emoji">📚</div>
+    <h2 id="deck-choice-title"></h2>
+    <p id="deck-choice-sub" class="muted"></p>
+    <div class="deck-choice-actions">
+      <button id="btn-choice-study" class="btn btn-primary">▶ Study this deck</button>
+      <button id="btn-choice-regen" class="btn btn-ghost">✦ New questions from the guide</button>
+      <button id="btn-choice-reword" class="btn btn-ghost">✎ Same questions, new wording</button>
+    </div>
+    <div class="modal-actions">
+      <button id="btn-choice-cancel" class="btn btn-ghost">Cancel</button>
     </div>
   </div>
 </div>

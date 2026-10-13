@@ -118,6 +118,7 @@ const dropzone = $('#dropzone');
 const fileInput = $('#file-input');
 const cardCountInput = $('#card-count');
 let images = []; // [{ dataUrl: "data:image/...;base64,..." }]
+let pdfs = [];    // [{ name: "guide.pdf", dataUrl: "data:application/pdf;base64,..." }]
 
 const CARD_COUNT_KEY = 'flashcard-studio.cardCount';
 
@@ -151,18 +152,56 @@ fileInput.addEventListener('change', () => {
   fileInput.value = '';
 });
 
+function isPdfFile(file) {
+  return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+}
+
 function addFiles(fileList) {
-  const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
-  let pending = files.length;
+  const files = Array.from(fileList || []);
+  const imageFiles = files.filter(f => f.type.startsWith('image/'));
+  const pdfFiles = files.filter(f => f.type !== 'image/' && isPdfFile(f));
+  let pending = imageFiles.length + pdfFiles.length;
   if (!pending) return;
-  for (const file of files) {
+  const done = () => {
+    if (--pending === 0) { renderPreviews(); renderPdfList(); }
+  };
+  for (const file of imageFiles) {
     const reader = new FileReader();
-    reader.onload = () => {
-      images.push({ dataUrl: reader.result }); // data:image/...;base64,...
-      if (--pending === 0) renderPreviews();
-    };
+    reader.onload = () => { images.push({ dataUrl: reader.result }); done(); }; // data:image/...;base64,...
     reader.readAsDataURL(file);
   }
+  for (const file of pdfFiles) {
+    const reader = new FileReader();
+    reader.onload = () => { pdfs.push({ name: file.name, dataUrl: reader.result }); done(); };
+    reader.readAsDataURL(file);
+  }
+}
+
+function renderPdfList() {
+  const list = $('#pdf-list');
+  list.innerHTML = '';
+  pdfs.forEach((pdf, i) => {
+    const item = document.createElement('div');
+    item.className = 'pdf-item';
+    const label = document.createElement('span');
+    label.className = 'pdf-name';
+    label.textContent = `📄 ${pdf.name}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'pdf-remove';
+    remove.title = 'Remove this PDF';
+    remove.setAttribute('aria-label', `Remove ${pdf.name}`);
+    remove.textContent = '✕';
+    remove.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pdfs.splice(i, 1);
+      renderPdfList();
+    });
+    item.append(label, remove);
+    list.appendChild(item);
+  });
+  list.classList.toggle('hidden', !pdfs.length);
+  syncDropPrompt();
 }
 
 function renderPreviews() {
@@ -189,14 +228,18 @@ function renderPreviews() {
     list.appendChild(item);
   });
   list.classList.toggle('hidden', !images.length);
-  $('#drop-prompt').classList.toggle('hidden', images.length > 0);
+  syncDropPrompt();
+}
+
+function syncDropPrompt() {
+  $('#drop-prompt').classList.toggle('hidden', images.length + pdfs.length > 0);
 }
 
 $('#btn-start').addEventListener('click', async () => {
   $('#upload-error').classList.add('hidden');
   const text = $('#guide-text').value.trim();
-  if (!text && !images.length) {
-    showError('#upload-error', "We can't see any study material — paste the study guide text or drop a photo of it.");
+  if (!text && !images.length && !pdfs.length) {
+    showError('#upload-error', "We can't see any study material — paste the study guide text, drop a photo, or add a PDF of it.");
     return;
   }
   if (text && !looksLikeStudyMaterial(text)) {
@@ -212,7 +255,19 @@ $('#btn-start').addEventListener('click', async () => {
 
   try {
     let guide = text;
-    if (!guide && images.length) {
+    if (pdfs.length) {
+      const parts = [text].filter(Boolean);
+      for (let i = 0; i < pdfs.length; i++) {
+        setLoadingSub(`Reading ${pdfs[i].name} — page text extraction ${i + 1} of ${pdfs.length}…`);
+        const parsed = await api('/api/parse-pdf', { file: pdfs[i].dataUrl });
+        parts.push(String(parsed.text || '').trim());
+      }
+      guide = parts.filter(Boolean).join('\n\n');
+      if (!looksLikeStudyMaterial(guide)) {
+        throw new Error('The text we read from that PDF was too short to build a deck from — add more of the guide.');
+      }
+      setLoadingSub(`Read ${guide.length} characters from your PDF${pdfs.length === 1 ? '' : 's'}.`);
+    } else if (!guide && images.length) {
       const parts = [];
       for (let i = 0; i < images.length; i++) {
         setLoadingSub(`Transcribing photo ${i + 1} of ${images.length} with the vision model — this can take a while…`);
@@ -438,8 +493,10 @@ function backToUpload() {
   state.cards = [];
   state.round = 1;
   images = [];
+  pdfs = [];
   $('#guide-text').value = '';
   renderPreviews();
+  renderPdfList();
   $('#deck-topic').classList.add('hidden');
   refreshSavedDecks();
   show('#screen-upload');
@@ -488,7 +545,7 @@ async function refreshSavedDecks() {
       const when = new Date(d.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
       meta.textContent = `${d.cardCount} cards · saved ${when}`;
       btn.append(name, meta);
-      btn.addEventListener('click', () => loadSavedDeck(d.id));
+      btn.addEventListener('click', () => openDeckChoice(d.id));
       const trash = document.createElement('button');
       trash.className = 'deck-delete';
       trash.type = 'button';
@@ -507,14 +564,115 @@ async function refreshSavedDecks() {
   }
 }
 
-async function loadSavedDeck(id) {
+// ---------- saved deck choice (study / new questions / new wording) ----------
+let choiceDeck = null; // { id, deck }
+
+function isDeckChoiceOpen() {
+  return !$('#deck-choice-modal').classList.contains('hidden');
+}
+
+function closeDeckChoice() {
+  choiceDeck = null;
+  $('#deck-choice-modal').classList.add('hidden');
+}
+
+async function openDeckChoice(id) {
   $('#upload-error').classList.add('hidden');
   try {
     const deck = await api(`/api/decks/${id}`);
-    state.guideText = deck.guideText || '';
-    state.round = 1;
-    startRound(deck.cards, 1);
+    choiceDeck = { id, deck };
+    $('#deck-choice-title').textContent = deck.topic || 'Saved deck';
+    const canRegen = looksLikeStudyMaterial(deck.guideText || '');
+    $('#deck-choice-sub').textContent = canRegen
+      ? `${deck.cards.length} cards · the original guide was saved, so you can also generate fresh cards from it.`
+      : `${deck.cards.length} cards · the original guide text wasn't saved with this old deck, so regenerating isn't available.`;
+    $('#btn-choice-regen').disabled = !canRegen;
+    $('#btn-choice-reword').disabled = !canRegen;
+    $('#deck-choice-modal').classList.remove('hidden');
+    $('#btn-choice-study').focus({ preventScroll: true });
   } catch (err) {
+    showError('#upload-error', err.message);
+  }
+}
+
+$('#btn-choice-cancel').addEventListener('click', closeDeckChoice);
+$('#deck-choice-modal').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeDeckChoice();
+});
+
+$('#btn-choice-study').addEventListener('click', () => {
+  if (!choiceDeck) return closeDeckChoice();
+  const { deck } = choiceDeck;
+  closeDeckChoice();
+  state.guideText = deck.guideText || '';
+  state.round = 1;
+  startRound(deck.cards, 1);
+});
+
+$('#btn-choice-regen').addEventListener('click', () => {
+  if (!choiceDeck) return;
+  const { deck } = choiceDeck;
+  closeDeckChoice();
+  regenerateFromGuide(deck);
+});
+
+$('#btn-choice-reword').addEventListener('click', () => {
+  if (!choiceDeck) return;
+  const { deck } = choiceDeck;
+  closeDeckChoice();
+  rewordFromGuide(deck);
+});
+
+// Fresh deck from the saved guide, avoiding the questions the student already has.
+async function regenerateFromGuide(deck) {
+  show('#screen-loading');
+  $('#loading-title').textContent = 'Writing a brand-new deck…';
+  $('#loading-steps').classList.add('hidden');
+  setLoadingSub(`Writing fresh questions, avoiding the ${deck.cards.length} you already have…`);
+  startElapsed();
+  try {
+    let fresh = await apiStream('/api/generate/stream', {
+      text: deck.guideText,
+      count: deck.cards.length,
+      avoid: deck.cards.map(c => c.question),
+    }, (p) => setLoadingSub(`Written ${p.created} of ${p.total} flashcards…`));
+    setLoadingSub(`Checking ${fresh.cards.length} answers against your guide…`);
+    try {
+      fresh = await apiStream('/api/verify/stream', { text: deck.guideText, deck: fresh }, (p) => {
+        setLoadingSub(`Checked ${p.checked} of ${p.total} answers…`);
+      });
+    } catch (err) {
+      console.warn('verification pass failed, using unverified draft:', err.message);
+    }
+    stopElapsed();
+    saveDeckRemote(fresh, deck.guideText);
+    state.guideText = deck.guideText;
+    startRound(fresh.cards, 1);
+  } catch (err) {
+    stopElapsed();
+    show('#screen-upload');
+    showError('#upload-error', err.message);
+  }
+}
+
+// Same concepts and answers, freshly worded questions.
+async function rewordFromGuide(deck) {
+  show('#screen-loading');
+  $('#loading-title').textContent = 'Rewording your questions…';
+  $('#loading-steps').classList.add('hidden');
+  setLoadingSub(`Asking the model for new wording on ${deck.cards.length} questions…`);
+  startElapsed();
+  try {
+    const reworded = await apiStream('/api/reword/stream', { text: deck.guideText, deck }, (p) => {
+      setLoadingSub(`Reworded ${p.reworded} of ${p.total} questions…`);
+    });
+    stopElapsed();
+    saveDeckRemote(reworded, deck.guideText);
+    state.guideText = deck.guideText;
+    startRound(reworded.cards, 1);
+  } catch (err) {
+    stopElapsed();
+    show('#screen-upload');
     showError('#upload-error', err.message);
   }
 }
@@ -557,6 +715,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && isConfirmOpen()) {
     e.preventDefault();
     closeConfirm();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isDeckChoiceOpen()) {
+    e.preventDefault();
+    closeDeckChoice();
   }
 });
 $('#btn-confirm-ok').addEventListener('click', () => {

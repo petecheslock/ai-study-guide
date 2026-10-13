@@ -13,7 +13,10 @@ export function looksLikeStudyMaterial(text) {
   return words.length >= MIN_GUIDE_WORDS;
 }
 
-export function generateSystem(count) {
+export function generateSystem(count, avoid) {
+  const avoidSection = Array.isArray(avoid) && avoid.length
+    ? `\nThis student already has flashcards for this material. Create DIFFERENT questions — do not repeat or trivially rephrase any of these existing questions:\n${avoid.map(q => `- ${q}`).join('\n')}\nYou may cover the same concepts, but from fresh angles and with clearly different wording.\n`
+    : '';
   return `You are an expert study-aid tutor for a student. You will receive the text of a study guide.
 
 Create high-quality flashcards that teach the material. Rules:
@@ -22,7 +25,7 @@ Create high-quality flashcards that teach the material. Rules:
 - Questions should be short and unambiguous. Answers should be 1-3 sentences, complete and self-contained (understandable without seeing the question).
 - Avoid "according to the guide" phrasing; just state the fact.
 - Write for the reading level implied by the material.
-
+${avoidSection}
 Respond with ONLY a JSON object in exactly this shape:
 {
   "topic": "short topic name for the deck",
@@ -32,6 +35,17 @@ Respond with ONLY a JSON object in exactly this shape:
 }
 Generate exactly ${count} cards (fewer only if the material cannot support more).`;
 }
+
+export const REWORD_SYSTEM = `You are an expert study-aid tutor. You will receive the original study guide text and a JSON object of flashcards.
+
+Reword the QUESTION of every card so the deck reads differently this time. Rules:
+- Keep testing the SAME concept as the original question.
+- Change the wording substantially: different sentence structure, synonyms, or angle (e.g. "What is X?" -> "How would you define X?").
+- Keep each answer EXACTLY as it is. Do not change, add, or remove cards.
+- Every answer must remain supported by the study guide (they already are — do not alter them).
+
+Respond with ONLY the JSON object in the same shape as the input:
+{ "topic": "...", "cards": [ { "question": "...", "answer": "..." } ] }`;
 
 export const VERIFY_SYSTEM = `You are a careful fact-checker. You will receive the original study guide text and a JSON object of flashcards.
 

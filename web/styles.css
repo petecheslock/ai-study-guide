@@ -217,6 +217,48 @@ kbd {
 }
 .preview-remove:hover { background: #c0392b; }
 
+/* ---------- pdf files ---------- */
+.pdf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+}
+.pdf-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+.pdf-name {
+  font-weight: 700;
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdf-remove {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.pdf-remove:hover { background: #c0392b; }
+
 /* ---------- card count ---------- */
 .card-count-row {
   max-width: 420px;
@@ -482,6 +524,20 @@ kbd {
   font-size: 0.95rem;
 }
 .btn-danger:hover { filter: brightness(1.06); }
+
+/* ---------- deck choice modal ---------- */
+.deck-choice-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 22px;
+}
+.deck-choice-actions .btn {
+  width: 100%;
+  padding: 14px 22px;
+  border-radius: 999px;
+  font-size: 0.98rem;
+}
 .btn-danger:active { box-shadow: 0 3px 0 #a93528; }
 
 /* ---------- loading ---------- */

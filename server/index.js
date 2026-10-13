@@ -3,14 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import heicConvert from 'heic-convert';
 import sharp from 'sharp';
+import { PDFParse } from 'pdf-parse';
 import { chatJson, transcribeImage, describeEndpoint, log } from './llm.js';
-import { generateSystem, VERIFY_SYSTEM, FOLLOWUP_SYSTEM, CARD_COUNT, MIN_CARDS, MAX_CARDS, looksLikeStudyMaterial } from './prompts.js';
+import { generateSystem, VERIFY_SYSTEM, FOLLOWUP_SYSTEM, REWORD_SYSTEM, CARD_COUNT, MIN_CARDS, MAX_CARDS, looksLikeStudyMaterial, MIN_GUIDE_CHARS } from './prompts.js';
 import { saveDeck, listDecks, getDeck, deleteDeck } from './store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const MAX_UPLOAD = process.env.MAX_UPLOAD || '10mb';
+const MAX_UPLOAD = process.env.MAX_UPLOAD || '25mb';
 // The vision endpoint rejects images over 14,745,600 px outright; keep uploads
 // well under that (2048 long side ≈ 4.2 MP, plenty for reading page text).
 const MAX_IMAGE_SIDE = 2048;
@@ -51,10 +52,23 @@ function parseCardCount(count) {
   return Math.min(MAX_CARDS, Math.max(MIN_CARDS, n));
 }
 
-async function generateDeckCore(guide, cardCount, onCards) {
+function parseAvoid(avoid) {
+  if (!Array.isArray(avoid)) return [];
+  return avoid
+    .map(q => String(q || '').trim().slice(0, 300))
+    .filter(Boolean)
+    .slice(0, MAX_CARDS);
+}
+
+async function generateDeckCore(guide, cardCount, onCards, avoid) {
   const t0 = Date.now();
-  const draft = cleanCards(await chatJson(generateSystem(cardCount), `Study guide text:\n"""\n${guide}\n"""`, { label: 'generate', onCards }));
-  log(`api generate: draft has ${draft.cards.length} cards ("${draft.topic}") in ${Date.now() - t0}ms`);
+  const avoidList = parseAvoid(avoid);
+  const draft = cleanCards(await chatJson(generateSystem(cardCount, avoidList), `Study guide text:\n"""\n${guide}\n"""`, {
+    label: 'generate',
+    onCards,
+    temperature: avoidList.length ? 0.8 : 0.3,
+  }));
+  log(`api generate: draft has ${draft.cards.length} cards ("${draft.topic}") in ${Date.now() - t0}ms${avoidList.length ? ` (avoiding ${avoidList.length} existing questions)` : ''}`);
   return draft;
 }
 
@@ -67,6 +81,17 @@ async function verifyDeckCore(guide, deck, onChecked) {
   ));
   log(`api verify: verified deck has ${verified.cards.length} cards in ${Date.now() - t0}ms (${verified.cards.length - deck.cards.length} removed)`);
   return verified;
+}
+
+async function rewordDeckCore(guide, deck, onReworded) {
+  const t0 = Date.now();
+  const reworded = cleanCards(await chatJson(
+    REWORD_SYSTEM,
+    `Original study guide text:\n"""\n${guide}\n"""\n\nFlashcards to reword:\n${JSON.stringify({ topic: deck.topic, cards: deck.cards.map(c => ({ question: c.question, answer: c.answer })) }, null, 2)}`,
+    { label: 'reword', onCards: onReworded, temperature: 0.9 }
+  ));
+  log(`api reword: reworded ${reworded.cards.length} cards in ${Date.now() - t0}ms`);
+  return reworded;
 }
 
 app.get('/api/health', (req, res) => {
@@ -111,10 +136,44 @@ app.post('/api/transcribe', async (req, res) => {
   }
 });
 
+// Extract text from an uploaded PDF (text-layer PDFs only; scans are rejected).
+app.post('/api/parse-pdf', async (req, res) => {
+  try {
+    const { file } = req.body || {};
+    if (!file || typeof file !== 'string') {
+      return res.status(400).json({ error: 'Expected { file: "<base64>" }' });
+    }
+    const match = file.match(/^data:[^;]+;base64,/);
+    const b64 = match ? file.slice(match[0].length) : file;
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      return res.status(400).json({ error: 'That file does not look like a PDF.' });
+    }
+    log(`api parse-pdf: received ${Math.round(buf.length / 1024)} KB PDF`);
+    const t0 = Date.now();
+    const parser = new PDFParse({ data: buf });
+    let result;
+    try {
+      result = await parser.getText();
+    } finally {
+      await parser.destroy().catch(() => {});
+    }
+    const text = String(result.text || '').replace(/\u0000/g, '').trim();
+    log(`api parse-pdf: ${result.total} pages → ${text.length} chars in ${Date.now() - t0}ms`);
+    if (text.replace(/\s+/g, ' ').length < MIN_GUIDE_CHARS) {
+      return res.status(422).json({ error: 'That PDF has no selectable text — it looks like scanned images. Save the pages as photos and drop them in the photo box instead.' });
+    }
+    res.json({ text, pages: result.total });
+  } catch (err) {
+    console.error('parse-pdf error:', err);
+    res.status(422).json({ error: `Could not read that PDF: ${err.message}` });
+  }
+});
+
 // Generate a draft flashcard deck from study guide text (verify is a separate call).
 app.post('/api/generate', async (req, res) => {
   try {
-    const { text, count } = req.body || {};
+    const { text, count, avoid } = req.body || {};
     if (!text || typeof text !== 'string' || !looksLikeStudyMaterial(text)) {
       return res.status(400).json({ error: "We can't see any study material there — paste the full study guide text." });
     }
@@ -124,7 +183,7 @@ app.post('/api/generate', async (req, res) => {
     }
     const guide = text.trim();
     log(`api generate: guide is ${guide.length} chars, requesting ${cardCount} cards`);
-    const draft = await generateDeckCore(guide, cardCount);
+    const draft = await generateDeckCore(guide, cardCount, null, avoid);
     res.json(draft);
   } catch (err) {
     console.error('generate error:', err);
@@ -134,7 +193,7 @@ app.post('/api/generate', async (req, res) => {
 
 // Same as /api/generate but streams live card-count progress via SSE.
 app.post('/api/generate/stream', async (req, res) => {
-  const { text, count } = req.body || {};
+  const { text, count, avoid } = req.body || {};
   if (!text || typeof text !== 'string' || !looksLikeStudyMaterial(text)) {
     return res.status(400).json({ error: "We can't see any study material there — paste the full study guide text." });
   }
@@ -149,7 +208,7 @@ app.post('/api/generate/stream', async (req, res) => {
     const draft = await generateDeckCore(guide, cardCount, (n) => {
       log(`api generate/stream: wrote ${n}/${cardCount} cards`);
       sseSend(res, 'progress', { created: n, total: cardCount });
-    });
+    }, avoid);
     sseSend(res, 'done', draft);
   } catch (err) {
     console.error('generate/stream error:', err);
@@ -192,6 +251,42 @@ app.post('/api/verify/stream', async (req, res) => {
   } catch (err) {
     console.error('verify/stream error:', err);
     sseSend(res, 'error', { error: `Could not verify flashcards: ${err.message}` });
+  }
+  res.end();
+});
+
+// New wording for an existing deck's questions (same concepts, answers unchanged).
+app.post('/api/reword', async (req, res) => {
+  try {
+    const { text, deck } = req.body || {};
+    if (!text || !deck || !Array.isArray(deck.cards) || !deck.cards.length) {
+      return res.status(400).json({ error: 'Expected { text, deck: { topic, cards } }' });
+    }
+    const reworded = await rewordDeckCore(String(text).trim(), deck);
+    res.json(reworded);
+  } catch (err) {
+    console.error('reword error:', err);
+    res.status(502).json({ error: `Could not reword flashcards: ${err.message}` });
+  }
+});
+
+// Same as /api/reword but streams live progress via SSE.
+app.post('/api/reword/stream', async (req, res) => {
+  const { text, deck } = req.body || {};
+  if (!text || !deck || !Array.isArray(deck.cards) || !deck.cards.length) {
+    return res.status(400).json({ error: 'Expected { text, deck: { topic, cards } }' });
+  }
+  const total = deck.cards.length;
+  sseInit(res);
+  log(`api reword/stream: rewording ${total} cards against ${String(text).trim().length} chars of guide`);
+  try {
+    const reworded = await rewordDeckCore(String(text).trim(), deck, (n) => {
+      sseSend(res, 'progress', { reworded: Math.min(n, total), total });
+    });
+    sseSend(res, 'done', reworded);
+  } catch (err) {
+    console.error('reword/stream error:', err);
+    sseSend(res, 'error', { error: `Could not reword flashcards: ${err.message}` });
   }
   res.end();
 });
