@@ -36,8 +36,11 @@ data/
 |---|---|---|---|
 | `/api/health` | GET | – | `{ ok, endpoint: { baseUrl, model, visionModel } }` |
 | `/api/transcribe` | POST | `{ image: "<base64 or data-URL>" }` | `{ text }` (vision model transcription) |
-| `/api/generate` | POST | `{ text, count? }` (count 5–50, clamped; defaults to `CARD_COUNT`) | draft `{ topic, cards: [{ id, question, answer }] }` (NOT yet verified) |
+| `/api/parse-pdf` | POST | `{ file: "<base64 or data-URL>" }` | `{ text, pages }` (text-layer PDFs only; 422 if no selectable text) |
+| `/api/generate` | POST | `{ text, count?, avoid? }` (count 5–50, clamped; defaults to `CARD_COUNT`; `avoid` = existing questions not to repeat) | draft `{ topic, cards: [{ id, question, answer }] }` (NOT yet verified) |
 | `/api/verify` | POST | `{ text, deck: { topic, cards } }` | verified `{ topic, cards }` (client falls back to draft on failure) |
+| `/api/reword` | POST | `{ text, deck: { topic, cards } }` | `{ topic, cards }` — same concepts/answers, new question wording |
+| `/api/reword/stream` | POST | same as `/api/reword` | SSE: `progress {reworded,total}`, `done {topic,cards}`, `error {error}` |
 | `/api/generate/stream` | POST | same as `/api/generate` | SSE: `progress {created,total}`, `done {topic,cards}`, `error {error}` |
 | `/api/verify/stream` | POST | same as `/api/verify` | SSE: `progress {checked,total}`, `done {topic,cards}`, `error {error}` |
 | `/api/followup` | POST | `{ text, missed: [{ question, answer }] }` | `{ topic, cards: [...] }` |
@@ -88,7 +91,9 @@ npm install && npm start
 - Node >= 20.6 (native fetch + `--env-file` for `.env` loading), ES modules only (`"type": "module"`).
 - No frontend build tooling — keep it dependency-free vanilla JS.
 - Runtime dependencies: `express`, `heic-convert` (HEIC→JPEG; the vision
-  endpoint can't decode HEIC and uploads are ~always iPhone photos), and
-  `sharp` (EXIF-orientation fix + downscale to the vision endpoint's pixel
-  budget). Do not add more without need.
+  endpoint can't decode HEIC and uploads are ~always iPhone photos), `sharp`
+  (EXIF-orientation fix + downscale to the vision endpoint's pixel budget),
+  and `pdf-parse` (text-layer extraction for PDF uploads; scanned PDFs with no
+  text are rejected with a hint to use the photo flow). Do not add more
+  without need.
 - Prompts live in `server/prompts.js` only — never inline them in routes.
