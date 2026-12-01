@@ -36,8 +36,7 @@ data/
 |---|---|---|---|
 | `/api/health` | GET | – | `{ ok, endpoint: { baseUrl, model, visionModel } }` |
 | `/api/transcribe` | POST | `{ image: "<base64 or data-URL>" }` | `{ text }` (vision model transcription) |
-| `/api/parse-pdf` | POST | `{ file: "<base64 or data-URL>" }` | `{ text, pages }` (text-layer PDFs only; 422 if no selectable text) |
-| `/api/generate` | POST | `{ text, count?, avoid? }` (count 5–50, clamped; defaults to `CARD_COUNT`; `avoid` = existing questions not to repeat) | draft `{ topic, cards: [{ id, question, answer }] }` (NOT yet verified) |
+| `/api/generate` | POST | `{ text, count? }` (count 5–100, clamped; defaults to `CARD_COUNT`) | draft `{ topic, cards: [{ id, question, answer }] }` (NOT yet verified) |
 | `/api/verify` | POST | `{ text, deck: { topic, cards } }` | verified `{ topic, cards }` (client falls back to draft on failure) |
 | `/api/reword` | POST | `{ text, deck: { topic, cards } }` | `{ topic, cards }` — same concepts/answers, new question wording |
 | `/api/reword/stream` | POST | same as `/api/reword` | SSE: `progress {reworded,total}`, `done {topic,cards}`, `error {error}` |

@@ -1,6 +1,6 @@
 export const CARD_COUNT = parseInt(process.env.CARD_COUNT || '15', 10);
 export const MIN_CARDS = 5;
-export const MAX_CARDS = 50;
+export const MAX_CARDS = 100;
 
 // Minimum input that counts as real study material (kept in sync with web/app.js).
 export const MIN_GUIDE_CHARS = parseInt(process.env.MIN_GUIDE_CHARS || '80', 10);
